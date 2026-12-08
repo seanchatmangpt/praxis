@@ -1,273 +1,195 @@
 # praxis
 
-The `seanchatmangpt` Rust **house style**, as a kit: one place that defines how
-every Rust repo in this account should be scaffolded, linted, built, and
-released — plus the tooling to apply it to new and existing repos.
+`praxis` is the `seanchatmangpt` Rust **house style** as a kit, and a running CLI that dogfoods it.
+The root package (`Cargo.toml` `[package]`, still named `my-conforming-project`, v26.7.2) describes
+itself as "A standardized, structurally conforming boilerplate project"; `src/lib.rs` includes this
+README as its crate docs. The repository defines how every Rust repo in the account is scaffolded,
+linted, built, and released (templates, `apply.sh`, the `chatman-common` house crate, the
+`praxis-retrofit` tool), and in the same workspace carries the law-object admission pipeline,
+PDDL8 planner, BLAKE3 receipt ledger, and MCP servers of the Chatman Engine program
+(`CLAUDE.md`, `docs/CHATMAN_EQUATION.md`). The survey behind the house rulings covered 18 repos
+and is kept under `survey/` (`survey/00-SYNTHESIS.md`).
 
-Derived empirically from 18 repos (17 public + `affidavit`). Ten agents
-surveyed the fleet; findings were consolidated into
-[`survey/00-SYNTHESIS.md`](survey/00-SYNTHESIS.md).
+## What is included
 
----
+| Path | What it is (at HEAD) |
+|------|----------------------|
+| `template/` | Canonical single-crate source scaffold: `src/` (lib, `cli.rs`, `chain.rs`, `discovery.rs`, `repl.rs`, `telemetry.rs`, `validation.rs`, `verbs/example.rs`, `verbs/verifier.rs`, `bin/dod.rs`, `bin/mcp_server.rs`), compile-fail/pass tests, `rustfmt.toml`, `deny.toml`, `justfile`, `cliff.toml`, `cicd.toml`, `anti-llm.toml`, `.editorconfig`, `hooks/pre-commit`, `scripts/`, `.github/workflows/anti-regression-gate.yml`. |
+| `templates/Cargo.toml.tera`, `templates/Cargo.workspace.toml.tera` | Tera manifests for the single-crate and workspace variants. Only `templates/Cargo.toml.tera` carries a `[lints]` block (`[lints.rust]`, `[lints.clippy]`); `templates/Cargo.workspace.toml.tera` is three lines (`[workspace]`, `resolver = "2"`, `members = ["crates/*"]`) with no lint block. |
+| `template-wasm/`, `template-mcp/`, `template-integration/` | WASM library, MCP server, and integration-test scaffolds, each with its own `Cargo.toml` and `CLAUDE.md`; `template-wasm/` pins `1.82.0` in `rust-toolchain.toml`. |
+| `crates/chatman-common/` | Shared house crate: `Error`/`Result`, tracing/otel telemetry, CLI helpers, BLAKE3 provenance and rolling chain, signed receipts, git runtime, testkit. Feature-gated (`default = []`): nine features `serde`, `telemetry`, `otel`, `cli`, `provenance`, `testkit`, `living-docs`, `signed-receipts`, `git-runtime`, plus the `full` umbrella. |
+| `Cargo.workspace.toml` | Three-line workspace manifest for multi-crate repos (`resolver = "2"`, `members = ["crates/*"]`). At HEAD it carries no `[workspace.lints]` block and no shared `[workspace.dependencies]` table; no manifest under the repo root or `templates/` does (the only `[workspace.lints.*]` blocks in the tree are in `backup_template/`, `my-conforming-project/` and `playground/`). |
+| `apply.sh` | Backfills hygiene files into an existing repo (`--dry-run`, `--check`, `--force`, `--wasm`, `--integration`, `--mcp`, `--no-audit`). Never overwrites `Cargo.toml`; it is written to print the `[lints]` / `[workspace.lints]` / `[profile.release]` patches for manual application, but at HEAD both `template/Cargo.toml` and `template/Cargo.workspace.toml` are absent, so it prints "Reference template not found ... skipping Cargo.toml diff" instead. Then runs an anti-pattern audit (ANTI-1/2/3/5, WASM-1/2/3). |
+| `crates/praxis-retrofit/` | Rust binary that applies the same standards across many repos in parallel (five phases: lints, workspace dependencies, justfile, `typos.toml`, documentation — `SECURITY.md`, `ARCHITECTURE.md`); installed and run by `.github/workflows/praxis-validate.yml`. |
+| `CHECKLIST.md`, `repos.toml` | Per-repo refactor checklist for the 18 surveyed repos (automatic `[A]` vs human-judgment `[H]` items) and the fleet registry (`[repos.<name>]` tables). |
+| `survey/` | The raw 10-agent fleet reports plus `00-SYNTHESIS.md` and `01-SECOND-WAVE.md`, the evidence behind each ruling. |
+| `BROADEN-ACCESS.md` | How a session gets write access beyond the original `affidavit` repo. |
 
-## What is praxis?
+## CLI: nouns and verbs
 
-`praxis` is a house-style Rust project template and standardization kit. It
-captures the rulings that emerged from surveying the fleet: which crates,
-which lint levels, which CI shape, which versioning scheme. Rather than
-re-deciding these things per repo, every new or existing repo starts from
-`praxis` and inherits the defaults.
+The root crate is a `clap-noun-verb` CLI (binary `my-conforming-project`), plus the standalone
+`dod` (fmt+clippy+test gate), `ocel_process_validate`, `case_study_judge`, `revenue_demo`
+(`proposer`), `mcp_server` and `mcp_lawobject_server` (`mcp`) binaries declared in `Cargo.toml`.
+Every noun below is `cargo run --bin my-conforming-project -- <noun> <verb>`. Nouns are the
+modules in `src/verbs/mod.rs`; a bare noun falls back to the default verb listed by
+`inject_default_verbs` in `src/main.rs` (`receipt` -> `validate`, `config` -> `show`,
+`doctor` -> `check`).
 
-The two entry points are:
+| Noun | Verbs | Feature | What it does |
+|------|-------|---------|--------------|
+| `law` | `judge`, `admit`, `receipt`, `show`, `promote`, `verify-signature` | `verify-signature` needs `law-signed` | Raw -> Validated -> Admitted -> Receipted law-object lifecycle (`crates/praxis-core`). |
+| `plan` | `route`, `solve`, `analyze`, `execute`, `lawobject`, `run` | `lawobject` and `run` need `ggen` | PDDL8 planning over `bcinr-pddl`; `run` is the full goal-ontology -> PDDL8 -> solve -> POWL -> receipted execution slice (`src/plan_run.rs`). |
+| `mfg` | `pddl`, `facts`, `validate` | `ggen` | Manufacture PDDL8 domain/problem text from a `pddl:` Turtle ontology, SPARQL over it, or round-trip it (`src/mfg.rs`). |
+| `receipt` | `issue`, `validate` (default), `show`, `replay`, `export-ocel` | | Append-only BLAKE3-chained receipt ledger: schema/tamper/linkage/monotonicity checks, POWL replay, OCEL 2.0 export. |
+| `config` | `show` (default), `witness`, `validate` | | Layered `PraxisConfig` (defaults -> `~/.praxis/config.toml` -> `./praxis.toml` -> `PRAXIS_CONFIG__*` env) and its BLAKE3 witness. |
+| `verifier` | `verify` | | Certify pipeline (`decode -> check_format -> chain_integrity -> continuity -> verify_commitments -> evaluate_profile`) over a receipts JSONL file. |
+| `frontier` | `matrix`, `summary`, `counts` | | Capability-frontier DfCM matrix: every `capability_source` x `praxis_socket` cell evaluated, admitted/executed or refused-with-salvage. |
+| `dod` | `matrix` | | The same frontier matrix written to `target/frontier-report.json` (entry point for `scripts/walkthrough.sh`). |
+| `doctor` | `check` (default) | | Health check: build status, config witness, frontier pass rate/coverage, tools on `PATH`, ledger, compiled features. `--format json` for machines. |
+| `ecosystem` | `contract`, `projects`, `verify` | | Verifies the embedded `packs/chatman-ecosystem-pack/ontology.ttl` profile has the required identity, stage, authority, receipt and replay boundaries (`src/ecosystem.rs`). |
+| `synth` | `run`, `solve` | | Prototype synthesis stack in `crates/praxis-synthesis` (Datalog saturation, constraint-driven sequencing, content-addressed DAG execution). |
+| `propose` | `revenue`, `goal`, `mrr`, `mission`, `church` | `proposer` | PR-14 proposer layer (`crates/praxis-proposer`): proposals are observations `O`, never authority `O*` (AR-9). |
+| `mission` | `run`, `ceiling` | `proposer` | Pack-generalized observe -> propose -> plan -> admit -> receipt pipe for `--pack revenue` or `--pack church`. |
+| `testbed` | `run`, `list`, `report` | `testbed` | `crates/rust-fable-testbed` harness: task spec -> prompt -> model -> sandbox -> verify -> receipt. |
+| `example` | `show` | | The `#[verb]` / `linkme` registration pattern, kept in-repo for contributors adding a noun (`src/verbs/example.rs`). |
 
-- **`cargo generate`** — scaffold a new project from `template/`
-- **`apply.sh`** — backfill the project-agnostic hygiene files into an
-  existing repo
+`cargo run -- --help` prints the generated command tree; `cargo run -- <noun> --help` lists one
+noun's verbs. Other Cargo features: `typestate` (default), `repl`, `otel`, `discovery`, `lsp`,
+`andon`, `mcp`, `law-ocel`, and the `all-features` umbrella.
 
----
+## How to start
 
-## What's included
+### Build and verify
 
-| Path | What it is |
-|------|------------|
-| `template/` | Canonical single-crate scaffold. Ships `Cargo.toml` (with `[lints]`), `Cargo.workspace.toml` (workspace variant), `rustfmt.toml`, `deny.toml`, `typos.toml`, `.editorconfig`, `rust-toolchain.toml`, `.github/` (CI + release + dependabot + PR template), `justfile`, dual license files, doc skeletons, and `src/` with the standard module layout. |
-| `crates/chatman-common/` | Shared **house crate** — unified `Error`/`Result`, tracing/otel init, CLI bootstrap, BLAKE3 provenance helpers, testkit. Feature-gated; `cargo check`-clean. |
-| `Cargo.workspace.toml` | Drop-in workspace manifest for multi-crate repos. Includes `[workspace.lints]` inheritance and shared dependency versions. |
-| `apply.sh` | Copies the project-agnostic files from `template/` into an existing repo (dry-run available). Prints what it skipped and what manual `Cargo.toml` steps remain. |
-| `CHECKLIST.md` | Per-repo refactor checklist for all 18 surveyed repos. Distinguishes automatic `[A]` fixes from human-judgment `[H]` decisions. |
-| `survey/` | The raw 10-agent reports and the consolidated synthesis (`00-SYNTHESIS.md`). Evidence behind every ruling. |
-| `BROADEN-ACCESS.md` | How to give a Claude Code session write access to repos beyond `affidavit` so the kit can be applied to the full fleet. |
+The root `rust-toolchain.toml` pins `nightly-2026-06-22`; `Cargo.toml` declares `rust-version = "1.82"`
+and `edition = "2021"`. Several dependencies are path dependencies on sibling checkouts
+(`../bcinr`, `../wasm4pm`, `../wasm4pm-compat`, `../ggen`), so the workspace only builds when
+those repos are present next to this one. `just check-sibling-deps` verifies each of them.
 
----
+```bash
+$ just check-sibling-deps     # every hard-coded ../path dependency present, on a branch, version-matched
+$ just verify-all             # check + test + clippy + doctor + lean-receipt-gate (the Definition-of-Done gate)
+$ just test-changed           # fast inner loop
+$ just doctor                 # cargo run --all-features -- doctor check
+$ just frontier               # cargo run --all-features -- frontier matrix
+$ ./scripts/walkthrough.sh    # scripted end-to-end pass; narrative in docs/WALKTHROUGH.md
+```
+
+CI (`.github/workflows/ci.yml`) runs `cargo fmt --all --check`,
+`cargo clippy --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`,
+`cargo doc`, `cargo check`, and `cargo llvm-cov`; `praxis-validate.yml` installs `praxis-retrofit`
+and runs it as a gate; `release.yml` fires on `YY.M.patch` tags. The justfile exports
+`RUSTC_WRAPPER=sccache` (`docs/BUILD_CACHING.md`) and documents per-agent `CARGO_TARGET_DIR`
+isolation for concurrent builds.
+
+### New project from the templates
+
+`docs/getting-started.md` describes `cargo generate` against this repository:
+
+```bash
+$ cargo install cargo-generate
+$ cargo generate --git https://github.com/seanchatmangpt/praxis --name my-project
+```
+
+At HEAD, `template/` carries no `Cargo.toml` or `cargo-generate.toml` of its own; the Tera
+manifests are `templates/Cargo.toml.tera` and `templates/Cargo.workspace.toml.tera`, and the only
+`cargo-generate.toml` files in the tree sit under `backup_template/`, `my-conforming-project/` and
+`playground/`. Read `docs/getting-started.md` and `docs/faq.md` for the template-selection table
+before relying on the generate flow.
+
+### Existing repo: apply.sh
+
+```bash
+$ /path/to/praxis/apply.sh /path/to/repo --dry-run   # preview, no writes
+$ /path/to/praxis/apply.sh /path/to/repo             # copy, print manual Cargo.toml steps, audit
+$ /path/to/praxis/apply.sh /path/to/repo --check     # dry-run that exits 1 when anything is stale
+```
+
+`apply.sh` copies from `template/` only the files that exist there (at HEAD: `deny.toml`,
+`rustfmt.toml`, `.editorconfig`, `justfile`, `cliff.toml`, `cicd.toml`, `anti-llm.toml`). The
+hygiene files named in its header and `HYGIENE_FILES` list but absent from `template/`
+(`typos.toml`, `rust-toolchain.toml`, `SECURITY.md`, `LICENSE-*`, `CONTRIBUTING.md`,
+`CHANGELOG.md`, `.gitignore`, `ci.yml`, `release.yml`, `dependabot.yml`,
+`pull_request_template.md`) are listed under the `NOT_IN_TPL` row of its summary table; the
+`SKIPPED` row is reserved for target files that already exist.
+
+`apply.sh` prints no checklist of its own. The manual `Cargo.toml` steps are in the HEAD
+`README.md`, section "Existing project (apply.sh)": set `repository`/`homepage`, set
+`license = "MIT OR Apache-2.0"`, `edition = "2021"`, `rust-version = "1.82"`, trim `keywords` and
+`categories` to at most five each, add the `[lints]` / `[workspace.lints]` block, run
+`cargo clippy --all-targets --all-features -- -D warnings`, then get `just ci` green, commit on a
+branch, and open a PR with the house template. Note that `just ci` is not a recipe in the HEAD
+`justfile` (`just --list` has `verify-all` instead), and the `[lints]` block the README says to
+copy from `template/` lives in `templates/Cargo.toml.tera` at HEAD.
+`crates/praxis-retrofit/README.md` describes the Rust equivalent for a whole fleet.
 
 ## Key patterns encoded in the template
 
-### BLAKE3 chain (content addressing)
-
-Every receipt and artifact is identified by its BLAKE3 digest of canonical
-bytes (deterministic JSON, sorted keys, no whitespace). Same inputs always
-produce the same hash. The template wires this via `chatman-common`'s
-provenance helpers:
-
-```rust
-let hash = blake3::hash(canonical_bytes);
-let hex  = hash.to_hex().to_string();  // 64 lowercase hex chars — the identity
-```
-
-### Noun-verb CLI
-
-Commands follow `<noun> <verb>` via `clap-noun-verb` (or plain Clap
-subcommands). Each verb lives in `src/verbs/<verb>.rs`:
-
-```rust
-pub async fn handle_<verb>(args: <Verb>Args) -> anyhow::Result<()>
-```
-
-`cli.rs` owns argument parsing only; no business logic leaks there.
-
-### linkme plugin discovery
-
-Zero-cost distributed slices let downstream crates register handlers without a
-central registry:
-
-```rust
-use linkme::distributed_slice;
-
-#[distributed_slice(HANDLERS)]
-pub static MY_HANDLER: Handler = Handler::new("my-type", handle_my_type);
-```
-
-`src/discovery.rs` iterates `HANDLERS` at startup. The slice is filled at
-link time — no runtime scanning, no `inventory` crate.
-
-### CalVer versioning
-
-All repos use `YY.M.patch` (e.g., `26.6.0`). The release workflow in
-`.github/workflows/release.yml` derives the tag from this scheme.
-
-### Seal pattern (immutable domain objects)
-
-Structs that must pass through a validation or hashing stage before they are
-trustworthy get a private `_seal: ()` field:
-
-```rust
-pub struct Receipt {
-    pub events: Vec<Event>,
-    pub chain_hash: String,
-    _seal: (),   // struct-literal construction fails at compile time (E0451)
-}
-```
-
-Construction is only possible through the canonical builder path. Outside
-callers get the public fields but cannot fabricate the type.
-
----
-
-## First praxis project
-
-**[osx-clnr / mac-artifact-cleaner](https://github.com/seanchatmangpt/mac-artifact-cleaner)** is the
-first fleet repo to complete the full retrofit (2026-07-01): all 5 phases
-(CalVer, dual MIT/Apache license, workspace lints, rustfmt/deny/typos, pinned
-toolchain, canonical justfile, macOS CI), plus star-toml `TrustedLoader`
-admission for its `osxclnr.toml` policy and a `cicd.toml` for cargo-cicd.
-It is the reference example of a praxis-conforming project. See
-`repos.toml` (`[repos.mac-artifact-cleaner]`) for the completion record.
-
----
-
-## CLI: verbs and commands
-
-Beyond the scaffolding kit described above, this repository *is* a running
-`clap-noun-verb` CLI (binary `my-conforming-project`, plus the standalone
-`dod`, `revenue_demo`, `mcp_server`, and `mcp_lawobject_server` binaries) —
-the CPhy/Genesis program's law-object admission pipeline, PDDL8 planner,
-receipt ledger, and MCP surface, dogfooding the house style on itself. Every
-noun below is `cargo run --bin my-conforming-project -- <noun> <verb>`; a
-bare `<noun>` with no verb falls back to the default listed, per
-`inject_default_verbs` in `src/main.rs`. This list is generated from
-`src/verbs/mod.rs` — it only documents nouns that actually exist there.
-
-| Noun | Verbs | What it does | Example |
-|------|-------|--------------|---------|
-| `law` | `judge`, `admit`, `receipt`, `show`, `promote`, `verify-signature`¹ | Raw → Validated → Admitted → Receipted law-object lifecycle; runs prolog8 admission when `atom`/`rule` are present in the payload. | `cargo run -- law judge '{"value":{},"obligations":[]}'` |
-| `plan` | `route`, `solve`, `analyze`, `execute`, `lawobject`² | PDDL8 planning over `bcinr-pddl`: route a capability task, solve classical/temporal problems, analyze a temporal schedule, execute through the admission gate (receipt + OCEL), or self-test against the shipped `ontology/lawobject.ttl` exemplar. | `cargo run -- plan solve '{"domain_file":"d.pddl","problem_file":"p.pddl"}'` |
-| `mfg`² | `pddl`, `facts`, `validate` | Manufacture PDDL8 domain/problem text from a `pdl:` Turtle ontology, run a SPARQL `SELECT` over it, or round-trip PDDL8 text through the planner. | `cargo run --features ggen -- mfg pddl ontology/lawobject.ttl` |
-| `receipt` | `issue`, `validate` (default), `show`, `replay`, `export-ocel` | The append-only, BLAKE3-chained receipt ledger: issue a receipt, validate the chain (schema/tamper/linkage/monotonicity/POWL replay), show the trailing records, replay conformance, or export an OCEL 2.0 event log. | `cargo run -- receipt issue '{"value":{},"obligations":[]}'` |
-| `config` | `show` (default), `witness`, `validate` | The layered, admitted `PraxisConfig` (defaults → `~/.praxis/config.toml` → `./praxis.toml` → `PRAXIS_CONFIG__*` env) and its BLAKE3 witness hash. | `cargo run -- config show` |
-| `verifier` | `verify` | The affidavit-style certify pipeline (`decode → check_format → chain_integrity → continuity → verify_commitments → evaluate_profile`) over a receipts JSONL file. | `cargo run -- verifier verify receipts/receipts.jsonl` |
-| `frontier` | `matrix`, `summary`, `counts` | The capability-frontier DfCM matrix: every `capability_source` × `praxis_socket` cell this session evaluated, admitted/executed or refused-with-salvage. | `cargo run -- frontier summary` |
-| `dod` | `matrix` | The same frontier matrix, written to `target/frontier-report.json` (the walkthrough script's and Release-Criterion-3's entry point). Distinct from the standalone `dod` binary, which is the fmt+clippy+test gate. | `cargo run -- dod matrix` |
-| `doctor` | `check` (default) | Holistic health check, the `cargo doctor`/`brew doctor` of this repo: build status, config witness, frontier pass_rate/coverage, required tools on `PATH`, receipts ledger, compiled-in feature flags. `--format json` for machine output. | `cargo run -- doctor check` |
-| `propose`³ | `revenue`, `goal`, `mrr`, `mission`, `church` | PR-14 proposer layer: rank revenue/church-operations proposals, emit a PDDL goal atom, or compute Maximum Reachable Revenue. Output is proposal (`O`), never authority (`O*`) — every candidate still passes `law`/`plan` admission (AR-9). | `cargo run --features proposer -- propose mrr '{"state":{...}}'` |
-| `mission`³ | `run`, `ceiling` | The pack-generalized successor to `propose mission`: run the full observe→propose→plan→admit→receipt pipe, or compute the Maximum Reachable objective, for `--pack revenue` or `--pack church`. | `cargo run --features proposer -- mission run --pack revenue --objective o.json --state s.json` |
-| `testbed`⁴ | `run`, `list`, `report` | The `rust-fable-testbed` harness: run a task spec through prompt→model→sandbox→verify→receipt, list task IDs, or summarize the receipt ledger. | `cargo run --features testbed -- testbed list` |
-| `example` | `show` | The `#[verb]`/`linkme` registration pattern itself, documented in-repo for contributors adding a new noun. | `cargo run -- example show --id foo` |
-
-¹ requires `--features law-signed`. ² requires `--features ggen`.
-³ requires `--features proposer`. ⁴ requires `--features testbed`.
-
-Run `cargo run -- --help` for the full generated command tree, or `cargo run
--- <noun> --help` for one noun's verbs and arguments. `just --list` shows the
-task-runner recipes (`just doctor`, `just frontier`, `just verify-all`, `just
-check`/`test`/`clippy`, …) that wrap the most common invocations.
-
----
-
-## How to use
-
-### New project (cargo generate)
-
-```bash
-cargo install cargo-generate   # once
-cargo generate --git https://github.com/seanchatmangpt/praxis template
-```
-
-Choose `Cargo.toml` for a single crate or `Cargo.workspace.toml` for a
-workspace. The generator substitutes `{{project-name}}` and `{{description}}`
-throughout.
-
-### Existing project (apply.sh)
-
-```bash
-# Preview what would change (no writes)
-/path/to/praxis/apply.sh . --dry-run
-
-# Apply
-/path/to/praxis/apply.sh .
-```
-
-After running, follow the printed checklist for the manual `Cargo.toml` steps:
-
-1. Set `repository` / `homepage` to `seanchatmangpt/<repo>`.
-2. Set `license = "MIT OR Apache-2.0"`, `edition = "2021"`,
-   `rust-version = "1.82"`.
-3. Trim `keywords` ≤ 5 / `categories` ≤ 5.
-4. Add the `[lints]` / `[workspace.lints]` block (copy from `template/`).
-5. Run `cargo clippy --all-targets --all-features -- -D warnings` and fix
-   fallout (`todo!` / `unwrap` hits are expected — that is the point).
-6. `just ci` green, commit on a branch, open a PR using the house template.
-
-### Shared crate
-
-```toml
-# In your repo's Cargo.toml or workspace Cargo.toml
-chatman-common = { git = "https://github.com/seanchatmangpt/chatman-common", features = ["telemetry", "provenance"] }
-```
-
----
+- **BLAKE3 chain.** Receipts and artifacts are identified by the BLAKE3 digest of canonical bytes;
+  see `template/src/chain.rs`, `src/chain.rs`, and `crates/chatman-common/src/provenance.rs`.
+- **Noun-verb CLI.** `#[verb]` functions in `src/verbs/<noun>.rs` register through
+  `linkme::distributed_slice`; `cli.rs` owns argument parsing only (`src/verbs/example.rs`).
+- **Seal pattern.** Types that must pass validation get a private `_seal: ()` field so struct-literal
+  construction fails (E0451); `template/tests/compile/fail/seal_forgery.rs` asserts this.
+- **Typestate.** `Raw`, `Pending`, `Validated`, `Admitted`, `Rejected`, `Verified` state markers in
+  `template/src/types.rs`, closed by a private `Sealed` trait (not itself a state);
+  `template/tests/compile/fail/typestate_wrong_state.rs` guards it.
+- **CalVer.** `YY.M.patch` everywhere; `.github/workflows/release.yml` triggers on that tag shape.
+- **Discipline invariants** (`CLAUDE.md`): typed `Refusal` variants instead of panics, receipts
+  computed never asserted, no wall clock in hash paths, zero unsafe except audited crypto.
 
 ## Documentation
 
-### For Users (Creating/Adopting Projects)
-
-- **[`docs/getting-started.md`](docs/getting-started.md)** — End-to-end walkthrough: choose template → generate → customize → test → release
-- **[`docs/faq.md`](docs/faq.md)** — Template selection, adoption strategies, troubleshooting Q&A
-- **[`docs/troubleshooting.md`](docs/troubleshooting.md)** — Solutions to common build, test, and CI issues
-- **[`template/CLAUDE.md`](template/CLAUDE.md)** — Developer guide for template projects (architecture, patterns, adding verbs)
-- **[`crates/chatman-common/DESIGN.md`](crates/chatman-common/DESIGN.md)** — Full API reference and usage patterns for the house shared crate
-
-### For Contributors (Improving Praxis)
-
-- **[`CONTRIBUTING.md`](CONTRIBUTING.md)** — How to submit bugs, patterns, documentation, and improvements to Praxis itself
-- **[`survey/00-SYNTHESIS.md`](survey/00-SYNTHESIS.md)** — Empirical findings from surveying 18 repos; evidence behind every ruling
-- **[`survey/01-SECOND-WAVE.md`](survey/01-SECOND-WAVE.md)** — Deep-dive on WASM patterns, MCP servers, integration testing
-
-### For Fleet Operations
-
-- **[`CHECKLIST.md`](CHECKLIST.md)** — Per-repo migration checklist (18 surveyed repos)
-- **[`BROADEN-ACCESS.md`](BROADEN-ACCESS.md)** — How to apply Praxis to private repos in the fleet
-
----
+- `docs/getting-started.md`, `docs/faq.md`, `docs/troubleshooting.md` - adopting the templates.
+- `CONTRIBUTING.md` - scope, the survey-first rule, and the PR criteria (bug fixes include
+  "`apply.sh` corrupts or misses files").
+- `crates/chatman-common/DESIGN.md` - API reference for the house crate.
+- `CLAUDE.md`, `docs/CORE_TEAM_DISCIPLINE.md`, `docs/CHATMAN_EQUATION.md` - engineering standards
+  and the Chatman Engine formulation the CLI realizes.
+- `docs/WALKTHROUGH.md` and `docs/standing/REALITY_INDEX.md` - what the running system proves and
+  what it deliberately does not; `docs/releases/v26.7.6/RELEASE_CONTROL.md` tracks lint debt.
+- `survey/00-SYNTHESIS.md` (rulings, section 6) and `survey/01-SECOND-WAVE.md` - fleet evidence.
+- `CHECKLIST.md`, `BROADEN-ACCESS.md`, `REPO_REGISTRY.md`, `CHANGELOG.md` - fleet rollout records.
 
 ## House defaults (the rulings)
 
-| Axis | Default |
-|------|---------|
-| Version | CalVer `YY.M.patch` |
-| Edition | 2021 (opt-in 2024 per repo) |
-| MSRV | 1.82, verified in CI |
-| Toolchain | pinned stable `1.82.0` (`rust-toolchain.toml`) |
-| License | dual `MIT OR Apache-2.0`, both files committed |
-| Errors | `thiserror` 2 |
-| Task runner | `just` |
-| Lints | `[workspace.lints]`; `unsafe_code = forbid`; clippy `all` + `pedantic` warn; `todo` / `unimplemented` / `dbg_macro` deny |
-| CI cache | `Swatinem/rust-cache@v2` |
-| Spell check | `typos` |
-| Supply chain | `cargo deny check` (license + advisory) |
+| Axis | Default | Where |
+|------|---------|-------|
+| Version | CalVer `YY.M.patch` (root package `26.7.2`) | `Cargo.toml`, `CHANGELOG.md` |
+| Edition / MSRV | 2021 / `rust-version = "1.82"` | `Cargo.toml`, `templates/Cargo.toml.tera` |
+| License | `MIT OR Apache-2.0`, both files committed | `LICENSE-MIT`, `LICENSE-APACHE` |
+| Lints | `unsafe_code = forbid`; clippy `all` + `pedantic` warn; `todo` / `unimplemented` / `dbg_macro` deny | `Cargo.toml` `[lints]`, `templates/Cargo.toml.tera` `[lints]` (not `Cargo.workspace.toml`, which has no lint block) |
+| Errors | `thiserror` 2 with typed refusals | `src/error.rs`, `crates/chatman-common/src/error.rs` |
+| Task runner | `just` (`justfile` at the root; `just --list` enumerates recipes) | `justfile` |
+| Supply chain | `cargo deny check` (license + advisory) | `deny.toml` |
+| Spell check | `typos` | `typos.toml` |
+| Toolchain | root pin `nightly-2026-06-22`; `template-wasm/` pins `1.82.0` | `rust-toolchain.toml` |
 
-The evidence behind each ruling is in `survey/00-SYNTHESIS.md` (§6).
+Evidence for each ruling is in `survey/00-SYNTHESIS.md`. `repos.toml` records the fleet and the
+completion state of each repo's retrofit (`[repos.<name>]`).
 
----
+## First praxis project
 
-## Survey methodology
-
-Ten agents independently surveyed 18 repos:
-
-- 17 public repos: `clap-noun-verb`, `ggen`, `clnrm`, `clnrm_prototype`,
-  `lsp-max`, `cargo-cicd`, `wasm4pm-compat`, `ggen-mcp`, `a2a-rs`,
-  `swarmsh-v2`, `pm4py-rs`, `pm4wasm`, `miniml`, `bcinr`, `dteam`,
-  `semantic_bit`, `mac-artifact-cleaner`
-- 1 private writable repo: `affidavit` (the worked reference example)
-
-Each agent reported on: toolchain pins, lint posture, CI shape, dependency
-hygiene, license files, versioning scheme, and documentation coverage. The
-raw reports are in `survey/`. The synthesis (`survey/00-SYNTHESIS.md`)
-consolidates findings into ranked gaps and the rulings above.
-
-`affidavit` was refactored in-session as the reference implementation. See
-`CHECKLIST.md §affidavit reference refactor` for the exact changes made.
-
----
-
-## Why this lives inside `affidavit`
-
-Built in a session scoped to the single writable repo `affidavit`. The kit is
-self-contained and depends on nothing in `affidavit`; it is meant to graduate
-into its own `seanchatmangpt/praxis` repo. See `BROADEN-ACCESS.md` for how to
-roll it out to the rest of the fleet.
-
----
+[mac-artifact-cleaner](https://github.com/seanchatmangpt/mac-artifact-cleaner) (crate `osx-clnr`) is
+recorded in `repos.toml` under `[repos.mac-artifact-cleaner]` (`retrofit_phase_complete = 5`) as the
+first fleet repo to complete the full retrofit: CalVer, dual license, workspace lints,
+rustfmt/deny/typos, pinned toolchain, canonical justfile, macOS CI, plus star-toml `TrustedLoader`
+admission for its `osxclnr.toml` policy file and a `cicd.toml` for cargo-cicd. It is the reference
+example of a praxis-conforming project.
 
 ## License
 
-MIT OR Apache-2.0
+MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`).
+
+## Repository status
+
+| Field | Value |
+|-------|-------|
+| As-of commit | `0fc311df27` (`git -C /Users/sac/praxis rev-parse HEAD` -> `0fc311df27c6c36bfaf14730e552caa011cde3b0`) |
+| Branch | `main` (remote `https://github.com/seanchatmangpt/praxis.git`) |
+| Primary language | Rust: 206,240 `.rs` lines vs 80,439 `.ttl`, 9,877 `.py`, 7,189 `.erl` (`git ls-files '<ext>' \| xargs wc -l`; `.ttl` summed per file with `git show HEAD:<f> \| wc -l`) |
+| Active source lines | 206,240 `.rs` across 643 files (`git -C /Users/sac/praxis ls-files '*.rs' \| xargs wc -l`; 186,489 after excluding `playground/`, `backup_template/`, `my-conforming-project/`) |
+| Markdown docs | 756 `.md` files (`git ls-tree -r --name-only HEAD \| grep -c '\.md$'`) |
+| Last commit | 2026-12-05T22:27:38-08:00, "chore: preserve in-flight work (sweep 2026-12-05)" (`git log -1 --format='%cI %s'`) |
+| Status | active |
+| Evidence | HEAD is 3 days before this draft (2026-12-08); `git log --since='2026-11-08' --format=%h \| wc -l` = 2 commits in the last 30 days; the prior commit (2026-11-16) is a migration snapshot and 2026-09-27 "Extract GraphLaw into canonical repository". `README.md` itself was last touched 2026-07-02 and `src/` 2026-08-19, so the CLI surface described above is what those commits left at HEAD. |
